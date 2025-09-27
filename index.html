@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bludiště — hra</title>
+<style>
+  :root{--bg:#0f1724;--wall:#0ea5a1;--floor:#0b1220;--player:#f59e0b;--goal:#ef4444}
+  html,body{height:100%;margin:0;font-family:Inter,Arial;background:var(--bg);color:#fff}
+  .wrap{max-width:900px;margin:18px auto;padding:12px;text-align:center}
+  h1{margin:6px 0 12px;font-size:20px}
+  canvas{background:var(--floor);display:block;margin:10px auto;border-radius:8px;touch-action:none}
+  .hud{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+  .info{font-size:14px}
+  .controls{display:flex;gap:8px;align-items:center}
+  button.control{background:#111827;border:1px solid #374151;color:#fff;padding:8px 10px;border-radius:6px;font-size:14px}
+  /* mobile arrows */
+  .touchpad{display:none;margin-top:8px}
+  .pad-row{display:flex;justify-content:center;gap:8px}
+  .pad-btn{width:56px;height:56px;border-radius:10px;background:#111827;border:1px solid #374151;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;user-select:none}
+  .overlay{position:fixed;inset:0;background:rgba(2,6,23,0.85);display:flex;align-items:center;justify-content:center;padding:20px;z-index:40;visibility:hidden;opacity:0;transition:opacity .25s}
+  .card{background:#071024;padding:24px;border-radius:12px;max-width:720px;text-align:center;border:1px solid #223}
+  .card h2{margin:0 0 12px}
+  .reveal{margin-top:12px;background:linear-gradient(90deg,#06202a,#001219);padding:12px;border-radius:8px;border:1px solid #123;font-size:18px}
+  @media (max-width:640px){.touchpad{display:block}.controls{display:none}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Dostaň se do cíle!</h1>
+    <div class="hud">
+      <div class="info">Kroky: <span id="steps">0</span> • Čas: <span id="time">0.0</span>s</div>
+      <div class="controls">
+        <button class="control" id="up">▲</button>
+        <button class="control" id="left">◀</button>
+        <button class="control" id="right">▶</button>
+        <button class="control" id="down">▼</button>
+        <button class="control" id="restart">Restart</button>
+      </div>
+    </div>
+
+    <canvas id="game" width="640" height="480"></canvas>
+
+    <div class="touchpad">
+      <div class="pad-row" style="margin-bottom:6px">
+        <div class="pad-btn" data-dir="up">▲</div>
+      </div>
+      <div class="pad-row">
+        <div class="pad-btn" data-dir="left">◀</div>
+        <div class="pad-btn" data-dir="down">▼</div>
+        <div class="pad-btn" data-dir="right">▶</div>
+      </div>
+    </div>
+    <p style="font-size:13px;color:#cbd5e1;margin-top:8px">Ovládání: šipky / WASD, cílem je dojít k červenému čtverci.</p>
+  </div>
+
+  <div class="overlay" id="winOverlay">
+    <div class="card">
+      <h2>Gratuluji — došla jsi do cíle!</h2>
+      <div class="reveal" id="secret">Tajná zpráva se objeví zde.</div>
+      <div style="margin-top:14px">
+        <button class="control" id="close">Zavřít</button>
+        <button class="control" id="playAgain">Hrát znovu</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/*
+ Jednoduché bludiště na mřížce. Uprav secretMessage podle potřeby.
+*/
+const secretMessage = "💌 Rád bych s tebou zašel na pivo - Matouch :)))"; // <-- sem zadej vlastní text
+// nastavení mřížky (0 = cesta, 1 = zeď)
+const maze = [
+[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+[1,0,0,1,0,0,0,1,0,0,1,0,0,1,0,0,0,1,0,0,0,0,0,0,1],
+[1,0,1,1,1,1,0,1,0,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1],
+[1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1,0,1],
+[1,1,1,1,0,1,1,1,0,1,1,1,1,1,0,1,1,1,0,1,1,0,1,0,1],
+[1,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,1,0,1],
+[1,0,1,1,1,1,0,1,1,1,1,1,1,1,0,1,1,1,0,1,1,1,1,0,1],
+[1,0,1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1],
+[1,0,1,0,1,1,1,1,0,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1],
+[1,0,0,0,1,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,1],
+[1,1,1,0,1,0,1,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1],
+[1,1,1,1,1,1,1,1,1,0,1,1,1,1,0,1,1,1,1,1,1,0,1,1,1],
+[1,0,0,1,0,0,0,1,0,0,1,0,0,1,0,0,0,1,0,0,0,0,0,0,1],
+[1,0,1,1,1,1,0,1,0,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1],
+[1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1,0,1],
+[1,1,1,1,0,1,1,1,0,1,1,1,1,1,0,1,1,1,0,1,1,0,1,0,1],
+[1,0,0,1,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,0,1,0,1],
+[1,1,1,1,1,1,0,1,1,1,1,1,1,1,0,1,1,1,0,1,1,1,1,1,1],
+[1,0,1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1],
+[1,0,1,0,1,1,1,1,0,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1],
+[1,0,0,0,1,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,1],
+[1,1,1,0,1,0,1,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1],
+[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+// velikosti
+const cols = maze[0].length;
+const rows = maze.length;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let cellSize = Math.min(Math.floor(canvas.width/cols), Math.floor(canvas.height/rows));
+let offsetX = Math.floor((canvas.width - cellSize*cols)/2);
+let offsetY = Math.floor((canvas.height - cellSize*rows)/2);
+
+// hráč start a cíl
+let player = {x:1,y:1};
+const goal = {x:3,y:22};
+
+let steps = 0;
+let startTime = null;
+let timerInterval = null;
+const stepsEl = document.getElementById('steps');
+const timeEl = document.getElementById('time');
+const overlay = document.getElementById('winOverlay');
+const secretEl = document.getElementById('secret');
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // mřížka
+  for(let y=0;y<rows;y++){
+    for(let x=0;x<cols;x++){
+      const v = maze[y][x];
+      const px = offsetX + x*cellSize;
+      const py = offsetY + y*cellSize;
+      if(v===1){
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--wall');
+        ctx.fillRect(px,py,cellSize,cellSize);
+      } else {
+        // cesta - jemný gradient
+        ctx.fillStyle = '#021524';
+        ctx.fillRect(px,py,cellSize,cellSize);
+      }
+    }
+  }
+  // cíl
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--goal');
+  ctx.fillRect(offsetX + goal.x*cellSize + cellSize*0.12, offsetY + goal.y*cellSize + cellSize*0.12, cellSize*0.76, cellSize*0.76);
+  // hráč (kruhová postavička)
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--player');
+  const cx = offsetX + player.x*cellSize + cellSize/2;
+  const cy = offsetY + player.y*cellSize + cellSize/2;
+  const r = Math.max(6, cellSize*0.28);
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill();
+}
+
+function canMove(nx,ny){
+  if(nx<0||ny<0||nx>=cols||ny>=rows) return false;
+  return maze[ny][nx]===0;
+}
+
+function move(dx,dy){
+  const nx = player.x + dx;
+  const ny = player.y + dy;
+  if(canMove(nx,ny)){
+    player.x = nx; player.y = ny;
+    steps++;
+    stepsEl.textContent = steps;
+    draw();
+    checkWin();
+  }
+}
+
+function checkWin(){
+  if(player.x===goal.x && player.y===goal.y){
+    win();
+  }
+}
+
+function win(){
+  stopTimer();
+  secretEl.textContent = secretMessage;
+  overlay.style.visibility = 'visible';
+  overlay.style.opacity = '1';
+}
+
+// timer
+function startTimer(){
+  startTime = Date.now();
+  timerInterval = setInterval(()=>{
+    const s = (Date.now()-startTime)/1000;
+    timeEl.textContent = s.toFixed(1);
+  },100);
+}
+function stopTimer(){ clearInterval(timerInterval); timerInterval = null; }
+
+// ovládání klávesami
+window.addEventListener('keydown', e=>{
+  const key = e.key.toLowerCase();
+  if(!startTime) startTimer();
+  if(key==='arrowup' || key==='w') { e.preventDefault(); move(0,-1); }
+  if(key==='arrowdown' || key==='s') { e.preventDefault(); move(0,1); }
+  if(key==='arrowleft' || key==='a') { e.preventDefault(); move(-1,0); }
+  if(key==='arrowright' || key==='d') { e.preventDefault(); move(1,0); }
+});
+
+// tlačítka desktop
+document.getElementById('up').addEventListener('click', ()=>{ if(!startTime) startTimer(); move(0,-1); });
+document.getElementById('down').addEventListener('click', ()=>{ if(!startTime) startTimer(); move(0,1); });
+document.getElementById('left').addEventListener('click', ()=>{ if(!startTime) startTimer(); move(-1,0); });
+document.getElementById('right').addEventListener('click', ()=>{ if(!startTime) startTimer(); move(1,0); });
+document.getElementById('restart').addEventListener('click', resetGame);
+
+// touchpad (mobil)
+document.querySelectorAll('.pad-btn').forEach(btn=>{
+  btn.addEventListener('touchstart', (ev)=>{
+    ev.preventDefault();
+    const dir = btn.dataset.dir;
+    if(!startTime) startTimer();
+    if(dir==='up') move(0,-1);
+    if(dir==='down') move(0,1);
+    if(dir==='left') move(-1,0);
+    if(dir==='right') move(1,0);
+  });
+});
+
+// overlay buttons
+document.getElementById('close').addEventListener('click', ()=>{
+  overlay.style.opacity = '0';
+  setTimeout(()=>overlay.style.visibility='hidden',250);
+});
+document.getElementById('playAgain').addEventListener('click', ()=>{
+  overlay.style.opacity = '0';
+  setTimeout(()=>overlay.style.visibility='hidden',250);
+  resetGame();
+});
+
+// restart/reset hry
+function resetGame(){
+  player = {x:1,y:1};
+  steps = 0; stepsEl.textContent = steps;
+  timeEl.textContent = '0.0';
+  stopTimer();
+  startTime = null;
+  draw();
+}
+
+// adjust canvas on resize
+function resizeCanvas(){
+  // zachovat poměr, přepočítat cellSize
+  canvas.width = Math.min(window.innerWidth - 40, 900);
+  canvas.height = Math.min(Math.floor(canvas.width * 0.75), 700);
+  cellSize = Math.min(Math.floor(canvas.width/cols), Math.floor(canvas.height/rows));
+  offsetX = Math.floor((canvas.width - cellSize*cols)/2);
+  offsetY = Math.floor((canvas.height - cellSize*rows)/2);
+  draw();
+}
+
+window.addEventListener('resize', resizeCanvas);
+
+// první vykreslení
+resizeCanvas();
+draw();
+
+</script>
+</body>
+</html>
